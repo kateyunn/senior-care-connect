@@ -1,0 +1,13 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // 어르신 음성 녹음 파일
+    match /voice-messages/{date}/{fileName} {
+      // 태블릿에서 10MB 이하 오디오 파일 업로드 허용
+      allow write: if request.resource.size < 10 * 1024 * 1024
+                   && request.resource.contentType.matches('audio/.*');
+      // 음성 재생(읽기)은 로그인한 요양보호사(관리자)만 허용
+      allow read: if request.auth != null;
+    }
+  }
+}
