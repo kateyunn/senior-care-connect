@@ -1,22 +1,14 @@
 /* =========================================================
-   우리 요양원 아침 안부 (Senior Care Connect) - 메인 애플리케이션
-   - Firebase 설정이 있으면 Firebase (Auth + Firestore + Storage) 사용
-   - 설정이 없으면 로컬 실시간 모드 (localStorage + BroadcastChannel)로 즉시 동작
+   우리 요양원 아침 안부 (Senior Care Connect) - Firebase 기반 메인 애플리케이션
+   - Firebase Authentication (Google 로그인)
+   - Cloud Firestore (residents, dailyChecks, staff)
+   - Firebase Storage (어르신 음성 녹음 파일)
    ========================================================= */
 
-const STORAGE_KEYS = {
-  RESIDENTS: 'scc_residents_v1',
-  CHECKS: 'scc_daily_checks_v1',
-  TABLET_RESIDENT: 'scc_tablet_resident_id_v1',
-  ADMIN_USER: 'scc_demo_admin_v1',
-  SEEDED: 'scc_seeded_v1',
-};
-
+const TABLET_RESIDENT_STORAGE_KEY = 'scc_tablet_resident_id_v1';
 const MAX_RECORDING_SECONDS = 60;
-const SYNC_CHANNEL_NAME = 'senior_care_connect_sync_v1';
 
 const appState = {
-  mode: 'local', // 'local' | 'firebase'
   currentView: 'tablet', // 'tablet' | 'login' | 'admin'
   activeTab: 'dashboard', // 'dashboard' | 'residents' | 'history'
   dashboardFilter: 'all',
@@ -32,16 +24,11 @@ const appState = {
   recordingInterval: null,
   recordingSeconds: 0,
   isRecording: false,
-  // Firebase 인스턴스 (Firebase 모드일 때만 사용)
+  // Firebase 인스턴스
   fb: null,
   unsubResidents: null,
   unsubChecks: null,
-  lastUrgentCheckKey: null,
 };
-
-const syncChannel = typeof BroadcastChannel !== 'undefined'
-  ? new BroadcastChannel(SYNC_CHANNEL_NAME)
-  : null;
 
 // =========================================================
 // 유틸리티 함수
@@ -77,21 +64,6 @@ function formatTime(isoOrDate) {
     : isoOrDate.toDate ? isoOrDate.toDate() : new Date(isoOrDate);
   if (Number.isNaN(d.getTime())) return '-';
   return d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
-}
-
-function generateId(prefix = 'id') {
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function isFirebaseConfigured() {
-  const cfg = window.FIREBASE_CONFIG;
-  return Boolean(
-    cfg &&
-    cfg.apiKey &&
-    !String(cfg.apiKey).includes('여기에') &&
-    cfg.projectId &&
-    !String(cfg.projectId).includes('여기에')
-  );
 }
 
 function escapeHtml(str) {
@@ -131,115 +103,13 @@ function playUrgentChime() {
 }
 
 // =========================================================
-// 데이터 저장소 (로컬 모드 & Firebase 모드 통합)
+// Firebase 초기화 및 실시간 구독
 // =========================================================
-function seedLocalDemoData(force = false) {
-  if (!force && localStorage.getItem(STORAGE_KEYS.SEEDED)) return;
-
-  const today = getTodayDateStr();
-  const yesterday = getYesterdayDateStr();
-  const nowIso = new Date().toISOString();
-
-  const sampleResidents = [
-    { residentId: 'res_101', name: '김영희', roomNumber: '101호', isActive: true, createdAt: nowIso },
-    { residentId: 'res_102', name: '박철수', roomNumber: '102호', isActive: true, createdAt: nowIso },
-    { residentId: 'res_103', name: '이순자', roomNumber: '103호', isActive: true, createdAt: nowIso },
-    { residentId: 'res_104', name: '최만수', roomNumber: '104호', isActive: true, createdAt: nowIso },
-    { residentId: 'res_105', name: '정수연', roomNumber: '105호', isActive: true, createdAt: nowIso },
-    { residentId: 'res_106', name: '한길동', roomNumber: '106호', isActive: true, createdAt: nowIso },
-  ];
-
-  const t1 = new Date(); t1.setHours(7, 45, 0, 0);
-  const t2 = new Date(); t2.setHours(8, 10, 0, 0);
-  const t3 = new Date(); t3.setHours(8, 22, 0, 0);
-
-  const sampleChecks = [
-    {
-      checkInId: `${today}_res_101`,
-      residentId: 'res_101',
-      date: today,
-      status: '좋아요',
-      responseTime: t1.toISOString(),
-      audioUrl: '',
-      audioCreatedAt: null,
-    },
-    {
-      checkInId: `${today}_res_102`,
-      residentId: 'res_102',
-      date: today,
-      status: '아파요',
-      responseTime: t2.toISOString(),
-      audioUrl: '',
-      audioCreatedAt: null,
-    },
-    {
-      checkInId: `${today}_res_103`,
-      residentId: 'res_103',
-      date: today,
-      status: '도와주세요',
-      responseTime: t3.toISOString(),
-      audioUrl: '',
-      audioCreatedAt: null,
-    },
-    // 어제 샘플 기록
-    {
-      checkInId: `${yesterday}_res_101`,
-      residentId: 'res_101',
-      date: yesterday,
-      status: '좋아요',
-      responseTime: new Date(Date.now() - 86400000).toISOString(),
-      audioUrl: '',
-      audioCreatedAt: null,
-    },
-    {
-      checkInId: `${yesterday}_res_102`,
-      residentId: 'res_102',
-      date: yesterday,
-      status: '좋아요',
-      responseTime: new Date(Date.now() - 86400000).toISOString(),
-      audioUrl: '',
-      audioCreatedAt: null,
-    },
-  ];
-
-  localStorage.setItem(STORAGE_KEYS.RESIDENTS, JSON.stringify(sampleResidents));
-  localStorage.setItem(STORAGE_KEYS.CHECKS, JSON.stringify(sampleChecks));
-  localStorage.setItem(STORAGE_KEYS.SEEDED, '1');
-}
-
-function loadLocalData() {
-  seedLocalDemoData(false);
-  try {
-    appState.residents = JSON.parse(localStorage.getItem(STORAGE_KEYS.RESIDENTS) || '[]');
-    appState.dailyChecks = JSON.parse(localStorage.getItem(STORAGE_KEYS.CHECKS) || '[]');
-  } catch {
-    appState.residents = [];
-    appState.dailyChecks = [];
+async function initFirebase() {
+  if (!window.FIREBASE_CONFIG || !window.FIREBASE_CONFIG.apiKey) {
+    throw new Error('firebase-config.js에 Firebase 설정이 없습니다.');
   }
-}
 
-function saveLocalResidents(residents) {
-  appState.residents = residents;
-  localStorage.setItem(STORAGE_KEYS.RESIDENTS, JSON.stringify(residents));
-  broadcastLocalSync('residents_updated');
-}
-
-function saveLocalChecks(checks, urgentPayload = null) {
-  appState.dailyChecks = checks;
-  localStorage.setItem(STORAGE_KEYS.CHECKS, JSON.stringify(checks));
-  broadcastLocalSync('checks_updated', urgentPayload);
-}
-
-function broadcastLocalSync(type, payload = null) {
-  if (syncChannel) {
-    syncChannel.postMessage({ type, payload, timestamp: Date.now() });
-  }
-}
-
-// =========================================================
-// Firebase 초기화 (설정이 입력된 경우에만 활성화)
-// =========================================================
-async function initFirebaseMode() {
   const { initializeApp } = await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js');
   const authMod = await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js');
   const fsMod = await import('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js');
@@ -250,45 +120,56 @@ async function initFirebaseMode() {
   const db = fsMod.getFirestore(app);
   const storage = stMod.getStorage(app);
 
-  appState.mode = 'firebase';
   appState.fb = { app, auth, db, storage, authMod, fsMod, stMod };
 
   // 실시간 어르신 명단 구독
   const residentsQuery = fsMod.query(fsMod.collection(db, 'residents'), fsMod.orderBy('roomNumber'));
-  appState.unsubResidents = fsMod.onSnapshot(residentsQuery, (snapshot) => {
-    appState.residents = snapshot.docs.map((docSnap) => ({
-      residentId: docSnap.id,
-      ...docSnap.data(),
-    }));
-    renderAllViews();
-  });
+  appState.unsubResidents = fsMod.onSnapshot(
+    residentsQuery,
+    (snapshot) => {
+      appState.residents = snapshot.docs.map((docSnap) => ({
+        residentId: docSnap.id,
+        ...docSnap.data(),
+      }));
+      renderAllViews();
+    },
+    (err) => {
+      console.error('어르신 명단 구독 오류:', err);
+    }
+  );
 
   // 실시간 아침 안부 기록 구독
   const checksQuery = fsMod.collection(db, 'dailyChecks');
-  appState.unsubChecks = fsMod.onSnapshot(checksQuery, (snapshot) => {
-    const prevChecks = appState.dailyChecks;
-    appState.dailyChecks = snapshot.docs.map((docSnap) => ({
-      checkInId: docSnap.id,
-      ...docSnap.data(),
-    }));
+  appState.unsubChecks = fsMod.onSnapshot(
+    checksQuery,
+    (snapshot) => {
+      const prevChecks = appState.dailyChecks;
+      appState.dailyChecks = snapshot.docs.map((docSnap) => ({
+        checkInId: docSnap.id,
+        ...docSnap.data(),
+      }));
 
-    // 새 긴급 응답 감지 (관리자 화면일 때)
-    if (appState.currentView === 'admin') {
-      const today = getTodayDateStr();
-      snapshot.docChanges().forEach((change) => {
-        if (change.type === 'added' || change.type === 'modified') {
-          const data = change.doc.data();
-          if (data.date === today && (data.status === '아파요' || data.status === '도와주세요')) {
-            const old = prevChecks.find((c) => c.checkInId === change.doc.id);
-            if (!old || old.status !== data.status || old.responseTime !== data.responseTime) {
-              triggerUrgentAlert(data.residentId, data.status);
+      // 새 긴급 응답 감지 (관리자 화면일 때)
+      if (appState.currentView === 'admin') {
+        const today = getTodayDateStr();
+        snapshot.docChanges().forEach((change) => {
+          if (change.type === 'added' || change.type === 'modified') {
+            const data = change.doc.data();
+            if (data.date === today && (data.status === '아파요' || data.status === '도와주세요')) {
+              const old = prevChecks.find((c) => c.checkInId === change.doc.id);
+              if (!old || old.status !== data.status || old.responseTime !== data.responseTime) {
+                triggerUrgentAlert(data.residentId, data.status);
+              }
             }
           }
-        }
-      });
+        });
+      }
+      renderAllViews();
+    },
+    (err) => {
+      console.error('안부 기록 구독 오류:', err);
     }
-    renderAllViews();
-  });
+  );
 
   // 로그인 상태 감시
   authMod.onAuthStateChanged(auth, async (user) => {
@@ -298,18 +179,22 @@ async function initFirebaseMode() {
         name: user.displayName || '요양보호사',
         email: user.email || '',
       };
-      // staff 컬렉션에 기록
-      await fsMod.setDoc(
-        fsMod.doc(db, 'staff', user.uid),
-        {
-          uid: user.uid,
-          name: appState.currentUser.name,
-          email: appState.currentUser.email,
-          role: 'caregiver',
-          createdAt: fsMod.serverTimestamp(),
-        },
-        { merge: true }
-      );
+      try {
+        await fsMod.setDoc(
+          fsMod.doc(db, 'staff', user.uid),
+          {
+            uid: user.uid,
+            name: appState.currentUser.name,
+            email: appState.currentUser.email,
+            role: 'caregiver',
+            createdAt: fsMod.serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } catch (err) {
+        console.error('staff 정보 저장 오류:', err);
+      }
+
       if (appState.currentView === 'login') {
         switchView('admin');
       }
@@ -324,156 +209,72 @@ async function initFirebaseMode() {
 }
 
 // =========================================================
-// 데이터 CRUD (모드에 따라 자동 분기)
+// Firebase 데이터 CRUD
 // =========================================================
 async function submitCheckInStatus(residentId, status) {
+  const { db, fsMod } = appState.fb;
   const today = getTodayDateStr();
   const checkInId = `${today}_${residentId}`;
   const nowIso = new Date().toISOString();
 
-  if (appState.mode === 'firebase') {
-    const { db, fsMod } = appState.fb;
-    await fsMod.setDoc(
-      fsMod.doc(db, 'dailyChecks', checkInId),
-      {
-        residentId,
-        date: today,
-        status,
-        responseTime: nowIso,
-      },
-      { merge: true }
-    );
-  } else {
-    const checks = [...appState.dailyChecks];
-    const idx = checks.findIndex((c) => c.checkInId === checkInId);
-    if (idx >= 0) {
-      checks[idx] = { ...checks[idx], status, responseTime: nowIso };
-    } else {
-      checks.push({
-        checkInId,
-        residentId,
-        date: today,
-        status,
-        responseTime: nowIso,
-        audioUrl: '',
-        audioCreatedAt: null,
-      });
-    }
-    const urgentPayload = (status === '아파요' || status === '도와주세요')
-      ? { residentId, status, responseTime: nowIso }
-      : null;
-    saveLocalChecks(checks, urgentPayload);
-    if (urgentPayload && appState.currentView === 'admin') {
-      triggerUrgentAlert(residentId, status);
-    }
-  }
+  await fsMod.setDoc(
+    fsMod.doc(db, 'dailyChecks', checkInId),
+    {
+      residentId,
+      date: today,
+      status,
+      responseTime: nowIso,
+    },
+    { merge: true }
+  );
 }
 
 async function submitVoiceRecording(residentId, audioBlob) {
+  const { db, storage, fsMod, stMod } = appState.fb;
   const today = getTodayDateStr();
   const checkInId = `${today}_${residentId}`;
   const nowIso = new Date().toISOString();
 
-  if (appState.mode === 'firebase') {
-    const { db, storage, fsMod, stMod } = appState.fb;
-    const fileRef = stMod.ref(storage, `voice-messages/${today}/${residentId}_${Date.now()}.webm`);
-    await stMod.uploadBytes(fileRef, audioBlob);
-    const downloadUrl = await stMod.getDownloadURL(fileRef);
+  const fileRef = stMod.ref(storage, `voice-messages/${today}/${residentId}_${Date.now()}.webm`);
+  await stMod.uploadBytes(fileRef, audioBlob);
+  const downloadUrl = await stMod.getDownloadURL(fileRef);
 
-    const existing = appState.dailyChecks.find((c) => c.checkInId === checkInId);
-    await fsMod.setDoc(
-      fsMod.doc(db, 'dailyChecks', checkInId),
-      {
-        residentId,
-        date: today,
-        status: existing?.status || '미응답',
-        responseTime: existing?.responseTime || nowIso,
-        audioUrl: downloadUrl,
-        audioCreatedAt: nowIso,
-      },
-      { merge: true }
-    );
-  } else {
-    const dataUrl = await blobToDataUrl(audioBlob);
-    const checks = [...appState.dailyChecks];
-    const idx = checks.findIndex((c) => c.checkInId === checkInId);
-    if (idx >= 0) {
-      checks[idx] = {
-        ...checks[idx],
-        audioUrl: dataUrl,
-        audioCreatedAt: nowIso,
-      };
-    } else {
-      checks.push({
-        checkInId,
-        residentId,
-        date: today,
-        status: '미응답',
-        responseTime: null,
-        audioUrl: dataUrl,
-        audioCreatedAt: nowIso,
-      });
-    }
-    saveLocalChecks(checks);
-  }
-}
-
-function blobToDataUrl(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => resolve(reader.result);
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
+  const existing = appState.dailyChecks.find((c) => c.checkInId === checkInId);
+  await fsMod.setDoc(
+    fsMod.doc(db, 'dailyChecks', checkInId),
+    {
+      residentId,
+      date: today,
+      status: existing?.status || '미응답',
+      responseTime: existing?.responseTime || nowIso,
+      audioUrl: downloadUrl,
+      audioCreatedAt: nowIso,
+    },
+    { merge: true }
+  );
 }
 
 async function saveResident({ residentId, name, roomNumber, isActive }) {
-  if (appState.mode === 'firebase') {
-    const { db, fsMod } = appState.fb;
-    if (residentId) {
-      await fsMod.updateDoc(fsMod.doc(db, 'residents', residentId), {
-        name,
-        roomNumber,
-        isActive,
-      });
-    } else {
-      await fsMod.addDoc(fsMod.collection(db, 'residents'), {
-        name,
-        roomNumber,
-        isActive,
-        createdAt: new Date().toISOString(),
-      });
-    }
+  const { db, fsMod } = appState.fb;
+  if (residentId) {
+    await fsMod.updateDoc(fsMod.doc(db, 'residents', residentId), {
+      name,
+      roomNumber,
+      isActive,
+    });
   } else {
-    const list = [...appState.residents];
-    if (residentId) {
-      const idx = list.findIndex((r) => r.residentId === residentId);
-      if (idx >= 0) {
-        list[idx] = { ...list[idx], name, roomNumber, isActive };
-      }
-    } else {
-      list.push({
-        residentId: generateId('res'),
-        name,
-        roomNumber,
-        isActive,
-        createdAt: new Date().toISOString(),
-      });
-    }
-    saveLocalResidents(list);
-    renderAllViews();
+    await fsMod.addDoc(fsMod.collection(db, 'residents'), {
+      name,
+      roomNumber,
+      isActive,
+      createdAt: new Date().toISOString(),
+    });
   }
 }
 
 async function deleteResident(residentId) {
-  if (appState.mode === 'firebase') {
-    const { db, fsMod } = appState.fb;
-    await fsMod.deleteDoc(fsMod.doc(db, 'residents', residentId));
-  } else {
-    const list = appState.residents.filter((r) => r.residentId !== residentId);
-    saveLocalResidents(list);
-    renderAllViews();
-  }
+  const { db, fsMod } = appState.fb;
+  await fsMod.deleteDoc(fsMod.doc(db, 'residents', residentId));
 }
 
 // =========================================================
@@ -488,7 +289,7 @@ function switchView(viewName) {
   if (viewName === 'tablet') {
     renderTabletView();
   } else if (viewName === 'login') {
-    renderLoginView();
+    document.getElementById('login-error-msg').classList.add('hidden');
   } else if (viewName === 'admin') {
     renderAdminHeader();
     renderDashboard();
@@ -522,7 +323,7 @@ function getSelectedTabletResident() {
   }
   if (activeResidents.length > 0) {
     appState.tabletResidentId = activeResidents[0].residentId;
-    localStorage.setItem(STORAGE_KEYS.TABLET_RESIDENT, appState.tabletResidentId);
+    localStorage.setItem(TABLET_RESIDENT_STORAGE_KEY, appState.tabletResidentId);
     return activeResidents[0];
   }
   return null;
@@ -551,7 +352,6 @@ function renderTabletView() {
     (c) => c.date === today && c.residentId === resident.residentId
   );
 
-  // 버튼 선택 상태 초기화 및 반영
   document.querySelectorAll('.status-btn').forEach((btn) => {
     btn.classList.toggle('selected', todayCheck?.status === btn.dataset.status);
   });
@@ -592,33 +392,37 @@ async function handleStatusButtonClick(status) {
     return;
   }
 
-  await submitCheckInStatus(resident.residentId, status);
-  renderTabletView();
+  try {
+    await submitCheckInStatus(resident.residentId, status);
+    renderTabletView();
 
-  const feedbackMap = {
-    '좋아요': {
-      emoji: '😊',
-      title: '좋아요! 응답이 전달되었습니다',
-      subtitle: `${resident.name} 어르신의 건강한 아침을 알려드렸어요.`,
-    },
-    '아파요': {
-      emoji: '🤒',
-      title: '아파요! 바로 알려드렸습니다',
-      subtitle: '요양보호사 선생님이 곧 확인하러 오실 거예요.',
-    },
-    '도와주세요': {
-      emoji: '🆘',
-      title: '도움 요청이 전달되었습니다!',
-      subtitle: '요양보호사 선생님이 빠르게 찾아뵙겠습니다.',
-    },
-  };
+    const feedbackMap = {
+      '좋아요': {
+        emoji: '😊',
+        title: '좋아요! 응답이 전달되었습니다',
+        subtitle: `${resident.name} 어르신의 건강한 아침을 알려드렸어요.`,
+      },
+      '아파요': {
+        emoji: '🤒',
+        title: '아파요! 바로 알려드렸습니다',
+        subtitle: '요양보호사 선생님이 곧 확인하러 오실 거예요.',
+      },
+      '도와주세요': {
+        emoji: '🆘',
+        title: '도움 요청이 전달되었습니다!',
+        subtitle: '요양보호사 선생님이 빠르게 찾아뵙겠습니다.',
+      },
+    };
 
-  const info = feedbackMap[status];
-  showTabletFeedback(info.emoji, info.title, info.subtitle);
+    const info = feedbackMap[status];
+    showTabletFeedback(info.emoji, info.title, info.subtitle);
+  } catch (err) {
+    alert(`응답 저장 중 오류가 발생했습니다: ${err.message}`);
+  }
 }
 
 // =========================================================
-// 기능 2: 음성 녹음 (MediaRecorder)
+// 기능 2: 음성 녹음 (MediaRecorder -> Firebase Storage)
 // =========================================================
 async function toggleVoiceRecording() {
   const resident = getSelectedTabletResident();
@@ -659,13 +463,17 @@ async function toggleVoiceRecording() {
 
       const audioBlob = new Blob(appState.audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
       if (audioBlob.size > 0) {
-        await submitVoiceRecording(resident.residentId, audioBlob);
-        renderTabletView();
-        showTabletFeedback(
-          '🎤',
-          '음성 녹음이 저장되었습니다!',
-          '요양보호사 선생님 PC로 안전하게 전달되었어요.'
-        );
+        try {
+          await submitVoiceRecording(resident.residentId, audioBlob);
+          renderTabletView();
+          showTabletFeedback(
+            '🎤',
+            '음성 녹음이 저장되었습니다!',
+            '요양보호사 선생님 PC로 안전하게 전달되었어요.'
+          );
+        } catch (err) {
+          alert(`음성 업로드 중 오류가 발생했습니다: ${err.message}`);
+        }
       }
     };
 
@@ -715,75 +523,32 @@ function showMicHelpModal(detail) {
 }
 
 // =========================================================
-// 화면 B: 관리자 로그인
+// 화면 B: 관리자 Google 로그인 / 로그아웃
 // =========================================================
-function renderLoginView() {
-  const noticeEl = document.getElementById('auth-mode-notice');
-  const btnLabel = document.getElementById('google-login-btn-label');
-  const errEl = document.getElementById('login-error-msg');
-  errEl.classList.add('hidden');
-
-  if (appState.mode === 'firebase') {
-    noticeEl.innerHTML = '<strong>Firebase 연결됨</strong><br/>등록된 요양보호사 Google 계정으로 로그인하세요.';
-    btnLabel.textContent = 'Google 계정으로 로그인';
-  } else {
-    noticeEl.innerHTML = '<strong>로컬 실시간 데모 모드</strong><br/>Firebase 설정 전이므로 바로 테스트할 수 있는 요양보호사 데모 로그인으로 동작합니다.';
-    btnLabel.textContent = 'Google 계정으로 로그인 (데모)';
-  }
-}
-
 async function handleGoogleLogin() {
   const errEl = document.getElementById('login-error-msg');
   errEl.classList.add('hidden');
 
-  if (appState.mode === 'firebase') {
-    try {
-      const { auth, authMod } = appState.fb;
-      const provider = new authMod.GoogleAuthProvider();
-      await authMod.signInWithPopup(auth, provider);
-    } catch (err) {
-      errEl.textContent = `로그인 중 오류가 발생했습니다: ${err.message}`;
-      errEl.classList.remove('hidden');
-    }
-  } else {
-    const demoUser = {
-      uid: 'demo_staff_1',
-      name: '김미영 요양보호사',
-      email: 'caregiver@seniorcare.local',
-    };
-    appState.currentUser = demoUser;
-    localStorage.setItem(STORAGE_KEYS.ADMIN_USER, JSON.stringify(demoUser));
-    switchView('admin');
+  try {
+    const { auth, authMod } = appState.fb;
+    const provider = new authMod.GoogleAuthProvider();
+    await authMod.signInWithPopup(auth, provider);
+  } catch (err) {
+    errEl.textContent = `로그인 중 오류가 발생했습니다: ${err.message}`;
+    errEl.classList.remove('hidden');
   }
 }
 
 async function handleLogout() {
-  if (appState.mode === 'firebase') {
-    const { auth, authMod } = appState.fb;
-    await authMod.signOut(auth);
-  } else {
-    appState.currentUser = null;
-    localStorage.removeItem(STORAGE_KEYS.ADMIN_USER);
-    switchView('login');
-  }
+  const { auth, authMod } = appState.fb;
+  await authMod.signOut(auth);
 }
 
 // =========================================================
 // 화면 C: 관리자 대시보드 렌더링
 // =========================================================
 function renderAdminHeader() {
-  const badge = document.getElementById('admin-connection-badge');
   const userEl = document.getElementById('admin-user-name');
-  const resetBtn = document.getElementById('btn-reset-demo-data');
-
-  if (appState.mode === 'firebase') {
-    badge.textContent = 'Firebase 실시간 연결';
-    resetBtn.classList.add('hidden');
-  } else {
-    badge.textContent = '로컬 실시간 모드';
-    resetBtn.classList.remove('hidden');
-  }
-
   userEl.textContent = appState.currentUser ? appState.currentUser.name : '요양보호사';
 }
 
@@ -842,7 +607,6 @@ function renderDashboard() {
   document.getElementById('count-none').textContent = noneCount;
   document.getElementById('count-voice').textContent = voiceCount;
 
-  // 필터 & 검색 적용
   const filter = appState.dashboardFilter;
   const keyword = appState.dashboardSearch.trim().toLowerCase();
 
@@ -860,7 +624,6 @@ function renderDashboard() {
     );
   }
 
-  // 긴급 상태 우선 정렬: 아파요 > 도와주세요 > 미응답 > 좋아요
   const priority = { '아파요': 0, '도와주세요': 1, '미응답': 2, '좋아요': 3 };
   filtered.sort((a, b) => {
     const pa = priority[a.status] ?? 9;
@@ -1083,20 +846,16 @@ function renderAllViews() {
 // 이벤트 리스너 바인딩
 // =========================================================
 function bindEvents() {
-  // 태블릿 큰 상태 버튼 3개
   document.getElementById('btn-status-good').addEventListener('click', () => handleStatusButtonClick('좋아요'));
   document.getElementById('btn-status-sick').addEventListener('click', () => handleStatusButtonClick('아파요'));
   document.getElementById('btn-status-help').addEventListener('click', () => handleStatusButtonClick('도와주세요'));
 
-  // 태블릿 음성 녹음
   document.getElementById('btn-record-voice').addEventListener('click', toggleVoiceRecording);
 
-  // 태블릿 피드백 닫기
   document.getElementById('btn-close-feedback').addEventListener('click', () => {
     document.getElementById('tablet-feedback-overlay').classList.add('hidden');
   });
 
-  // 태블릿 유틸리티 버튼
   document.getElementById('btn-tablet-setup').addEventListener('click', openTabletSetupModal);
   document.getElementById('btn-go-admin').addEventListener('click', () => {
     if (appState.currentUser) {
@@ -1106,29 +865,25 @@ function bindEvents() {
     }
   });
 
-  // 태블릿 어르신 저장
   document.getElementById('btn-save-tablet-resident').addEventListener('click', () => {
     const selectedId = document.getElementById('tablet-resident-select').value;
     if (selectedId) {
       appState.tabletResidentId = selectedId;
-      localStorage.setItem(STORAGE_KEYS.TABLET_RESIDENT, selectedId);
+      localStorage.setItem(TABLET_RESIDENT_STORAGE_KEY, selectedId);
       renderTabletView();
     }
     document.getElementById('tablet-setup-modal').classList.add('hidden');
   });
 
-  // 로그인 / 로그아웃
   document.getElementById('btn-google-login').addEventListener('click', handleGoogleLogin);
   document.getElementById('btn-back-to-tablet').addEventListener('click', () => switchView('tablet'));
   document.getElementById('btn-logout').addEventListener('click', handleLogout);
   document.getElementById('btn-open-tablet-view').addEventListener('click', () => switchView('tablet'));
 
-  // 관리자 탭 전환
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     btn.addEventListener('click', () => switchAdminTab(btn.dataset.tab));
   });
 
-  // 대시보드 상태 필터 카드
   document.querySelectorAll('.stat-card').forEach((card) => {
     card.addEventListener('click', () => {
       document.querySelectorAll('.stat-card').forEach((c) => c.classList.remove('active'));
@@ -1138,30 +893,17 @@ function bindEvents() {
     });
   });
 
-  // 대시보드 검색
   document.getElementById('dashboard-search').addEventListener('input', (e) => {
     appState.dashboardSearch = e.target.value;
     renderDashboard();
   });
 
-  // 긴급 배너 닫기
   document.getElementById('btn-dismiss-urgent').addEventListener('click', () => {
     document.getElementById('urgent-alert-banner').classList.add('hidden');
   });
 
-  // 어르신 등록 버튼
   document.getElementById('btn-add-resident').addEventListener('click', () => openResidentModal(null));
 
-  // 샘플 데이터 초기화
-  document.getElementById('btn-reset-demo-data').addEventListener('click', () => {
-    if (confirm('샘플 어르신과 안부 기록을 초기 상태로 되돌릴까요?')) {
-      seedLocalDemoData(true);
-      loadLocalData();
-      renderAllViews();
-    }
-  });
-
-  // 어르신 폼 저장
   document.getElementById('resident-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const residentId = document.getElementById('resident-form-id').value || null;
@@ -1170,11 +912,14 @@ function bindEvents() {
     const isActive = document.getElementById('resident-active-input').checked;
 
     if (!name || !roomNumber) return;
-    await saveResident({ residentId, name, roomNumber, isActive });
-    document.getElementById('resident-modal').classList.add('hidden');
+    try {
+      await saveResident({ residentId, name, roomNumber, isActive });
+      document.getElementById('resident-modal').classList.add('hidden');
+    } catch (err) {
+      alert(`어르신 저장 중 오류가 발생했습니다: ${err.message}`);
+    }
   });
 
-  // 테이블 내 위임 이벤트 (어르신 수정/삭제/비활성/태블릿 열기)
   document.getElementById('admin-app-view').addEventListener('click', async (e) => {
     const openBtn = e.target.closest('.btn-open-resident-tablet');
     if (openBtn) {
@@ -1213,7 +958,6 @@ function bindEvents() {
     }
   });
 
-  // 날짜별 기록 컨트롤
   document.getElementById('history-date-picker').addEventListener('change', (e) => {
     if (e.target.value) {
       appState.selectedHistoryDate = e.target.value;
@@ -1229,31 +973,10 @@ function bindEvents() {
     renderHistoryTab();
   });
 
-  // 모달 닫기 공통
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', () => {
       document.getElementById(btn.dataset.closeModal).classList.add('hidden');
     });
-  });
-
-  // 로컬 모드 탭 간 실시간 동기화 (BroadcastChannel + storage)
-  if (syncChannel) {
-    syncChannel.onmessage = (event) => {
-      if (appState.mode !== 'local') return;
-      loadLocalData();
-      if (event.data?.type === 'checks_updated' && event.data?.payload && appState.currentView === 'admin') {
-        triggerUrgentAlert(event.data.payload.residentId, event.data.payload.status);
-      }
-      renderAllViews();
-    };
-  }
-
-  window.addEventListener('storage', (e) => {
-    if (appState.mode !== 'local') return;
-    if (e.key === STORAGE_KEYS.RESIDENTS || e.key === STORAGE_KEYS.CHECKS) {
-      loadLocalData();
-      renderAllViews();
-    }
   });
 }
 
@@ -1263,36 +986,21 @@ function bindEvents() {
 async function initApp() {
   bindEvents();
 
-  // URL 파라미터 확인 (?view=tablet|admin&residentId=...)
   const params = new URLSearchParams(window.location.search);
   const paramResidentId = params.get('residentId');
   const paramView = params.get('view');
 
   appState.tabletResidentId =
-    paramResidentId || localStorage.getItem(STORAGE_KEYS.TABLET_RESIDENT) || null;
+    paramResidentId || localStorage.getItem(TABLET_RESIDENT_STORAGE_KEY) || null;
   if (paramResidentId) {
-    localStorage.setItem(STORAGE_KEYS.TABLET_RESIDENT, paramResidentId);
+    localStorage.setItem(TABLET_RESIDENT_STORAGE_KEY, paramResidentId);
   }
 
-  if (isFirebaseConfigured()) {
-    try {
-      await initFirebaseMode();
-    } catch (err) {
-      console.error('Firebase 초기화 실패, 로컬 모드로 전환합니다:', err);
-      appState.mode = 'local';
-      loadLocalData();
-    }
-  } else {
-    appState.mode = 'local';
-    loadLocalData();
-    const savedDemoUser = localStorage.getItem(STORAGE_KEYS.ADMIN_USER);
-    if (savedDemoUser) {
-      try {
-        appState.currentUser = JSON.parse(savedDemoUser);
-      } catch {
-        appState.currentUser = null;
-      }
-    }
+  try {
+    await initFirebase();
+  } catch (err) {
+    console.error('Firebase 초기화 실패:', err);
+    alert(`Firebase 연결에 실패했습니다: ${err.message}`);
   }
 
   if (paramView === 'admin') {

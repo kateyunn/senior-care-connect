@@ -88,7 +88,7 @@
         <p class="login-subtitle">요양보호사 관리자 전용 화면입니다.</p>
 
         <div id="auth-mode-notice" class="mode-notice">
-          <!-- JS에서 로컬 데모 모드 / Firebase 모드 안내 표시 -->
+          <strong>Firebase 인증</strong><br/>등록된 요양보호사 Google 계정으로 로그인하세요.
         </div>
 
         <button id="btn-google-login" class="btn-google-login" type="button">
@@ -120,7 +120,7 @@
         <span class="brand-icon">🏥</span>
         <div>
           <h1>우리 요양원 아침 안부</h1>
-          <span id="admin-connection-badge" class="connection-badge">로컬 실시간 모드</span>
+          <span id="admin-connection-badge" class="connection-badge">Firebase 실시간 연결</span>
         </div>
       </div>
 
@@ -237,7 +237,6 @@
             <p class="panel-subtitle">어르신을 등록하면 방 태블릿 화면과 연결할 수 있습니다.</p>
           </div>
           <div class="panel-actions">
-            <button id="btn-reset-demo-data" class="btn-outline btn-sm hidden" type="button">샘플 데이터 초기화</button>
             <button id="btn-add-resident" class="btn-primary" type="button">+ 어르신 등록</button>
           </div>
         </div>

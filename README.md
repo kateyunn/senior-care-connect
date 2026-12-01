@@ -34,15 +34,17 @@
 
 ---
 
-## 실행 방법
+## 실행 및 배포 방법
 
-### 1. 로컬 실시간 데모 모드 (별도 설치 없이 바로 실행)
-1. `index.html` 파일을 Chrome 또는 Edge 브라우저로 엽니다.
-2. 초기 실행 시 샘플 어르신 6명과 샘플 안부 기록이 자동으로 생성됩니다.
-3. 한 탭은 **어르신용 태블릿 화면**으로 두고, `🖥️ 관리자` 버튼을 눌러 새 탭에서 **관리자 대시보드**를 열면 `BroadcastChannel`과 `localStorage`를 통해 두 화면이 실시간으로 동기화됩니다.
+이 웹앱은 Firebase 프로젝트(`senior-care-connect-2612`)와 연동되어 있습니다.
 
-### 2. Firebase 연동 모드 (실제 운영 환경)
-1. Firebase 콘솔에서 프로젝트를 생성하고 **Authentication(Google 로그인)**, **Firestore Database**, **Storage**를 활성화합니다.
-2. `firebase-config.js` 파일에 발급받은 Firebase 설정 값을 입력합니다.
-3. `firestore.rules`와 `storage.rules`의 보안 규칙을 Firebase 콘솔에 적용합니다.
-4. 정적 호스팅(Firebase Hosting 등)으로 배포하면 태블릿과 사무실 PC 간 실시간 연동이 동작합니다.
+1. **Firebase 콘솔에서 데이터베이스/스토리지 활성화**
+   - Firestore Database 생성 (`asia-northeast3` 권장)
+   - Firebase Storage 시작
+   - 보안 규칙(`firestore.rules`, `storage.rules`) 배포:
+     ```powershell
+     npx -y firebase-tools@latest deploy --only firestore,storage
+     ```
+2. **웹앱 실행 및 배포**
+   - 로컬 서버 또는 Firebase Hosting(`npx -y firebase-tools@latest deploy --only hosting`)으로 실행합니다.
+   - 요양보호사는 관리자 화면에서 **Google 계정으로 로그인**하여 어르신 명단을 등록하고 실시간 안부를 확인할 수 있습니다.

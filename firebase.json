@@ -1,0 +1,32 @@
+{
+  "auth": {
+    "providers": {
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "우리 요양원 아침 안부",
+        "supportEmail": "teyunnka09@gmail.com",
+        "authorizedRedirectUris": [
+          "https://senior-care-connect-2612.firebaseapp.com/__/auth/handler",
+          "http://localhost"
+        ]
+      }
+    }
+  },
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "storage": {
+    "rules": "storage.rules"
+  },
+  "hosting": {
+    "public": ".",
+    "ignore": [
+      "firebase.json",
+      ".firebaserc",
+      "**/.*",
+      "**/node_modules/**",
+      "*.md",
+      "firestore.rules",
+      "storage.rules"
+    ]
+  }
+}
